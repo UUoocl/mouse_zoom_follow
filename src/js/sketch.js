@@ -9,12 +9,18 @@ let targetZoomLevel = 1.0;
 let viewX = 0;
 let viewY = 0;
 let stageSize = { width: 1920, height: 1080 };
+let lastInputTime = Date.now();
+const IDLE_TIMEOUT = 4000; // 4 seconds
 
 const mouseChannel = new BroadcastChannel('mouse_move');
 const keyboardChannel = new BroadcastChannel('keyboard_event');
 const desktopBoundsChannel = new BroadcastChannel('desktop_bounds');
 
 let currentDesktopBounds = null;
+
+function recordActivity() {
+    lastInputTime = Date.now();
+}
 
 // Listen for bounds requests
 desktopBoundsChannel.onmessage = (event) => {
@@ -101,11 +107,23 @@ function renderMappingUI() {
 }
 
 // Event Listeners
-mouseChannel.onmessage = (event) => { mousePos = event.data; };
-keyboardChannel.onmessage = (event) => { handleKeyboard(event.data); };
+mouseChannel.onmessage = (event) => { 
+    mousePos = event.data; 
+    recordActivity();
+};
+keyboardChannel.onmessage = (event) => { 
+    handleKeyboard(event.data); 
+    recordActivity();
+};
 
-window.addEventListener('MouseMove', (event) => { mousePos = event.detail; });
-window.addEventListener('keyboard_event', (event) => { handleKeyboard(event.detail); });
+window.addEventListener('MouseMove', (event) => { 
+    mousePos = event.detail; 
+    recordActivity();
+});
+window.addEventListener('keyboard_event', (event) => { 
+    handleKeyboard(event.detail); 
+    recordActivity();
+});
 
 // P5.js Functions
 function setup() {
@@ -118,7 +136,24 @@ function setup() {
 let browserSourceDimensions = {};
 let browserSourceCurrentState = {}; // Interpolated state for synced sources
 
-async function syncBrowserSources(perimeter) {
+window.getLayoutDimensions = function() {
+    const activeMonitors = monitorInstances.filter(m => m.sourceName);
+    if (activeMonitors.length === 0) return { layoutW: 0, layoutH: 0 };
+    
+    let layoutMinX = Math.min(...activeMonitors.map(m => m.x));
+    let layoutMaxX = Math.max(...activeMonitors.map(m => m.x + m.width));
+    let layoutMinY = Math.min(...activeMonitors.map(m => m.y));
+    let layoutMaxY = Math.max(...activeMonitors.map(m => m.y + m.height));
+
+    return {
+        layoutW: layoutMaxX - layoutMinX,
+        layoutH: layoutMaxY - layoutMinY
+    };
+};
+
+async function syncBrowserSources(perimeter, layoutW, layoutH) {
+    let anySourceMoving = false;
+
     for (const sourceName of config.syncedBrowserSources) {
         // Cache dimensions once
         if (!browserSourceDimensions[sourceName]) {
@@ -142,11 +177,21 @@ async function syncBrowserSources(perimeter) {
         };
 
         const state = browserSourceCurrentState[sourceName];
+        const prevX = state.x;
+        const prevY = state.y;
+        const prevScaleX = state.scaleX;
+
         if (config.movementType === 'smooth') {
             state.x = lerp(state.x, targetState.x, config.movementSpeed);
             state.y = lerp(state.y, targetState.y, config.movementSpeed);
             state.scaleX = lerp(state.scaleX, targetState.scaleX, config.movementSpeed);
             state.scaleY = lerp(state.scaleY, targetState.scaleY, config.movementSpeed);
+
+            // Snap
+            if (Math.abs(state.x - targetState.x) < 0.1) state.x = targetState.x;
+            if (Math.abs(state.y - targetState.y) < 0.1) state.y = targetState.y;
+            if (Math.abs(state.scaleX - targetState.scaleX) < 0.001) state.scaleX = targetState.scaleX;
+            if (Math.abs(state.scaleY - targetState.scaleY) < 0.001) state.scaleY = targetState.scaleY;
         } else {
             state.x = targetState.x;
             state.y = targetState.y;
@@ -154,8 +199,13 @@ async function syncBrowserSources(perimeter) {
             state.scaleY = targetState.scaleY;
         }
 
-        obsManager.updateSceneItemTransform(sourceName, state.x, state.y, state.scaleX, state.scaleY);
+        const moved = (prevX !== state.x || prevY !== state.y || prevScaleX !== state.scaleX);
+        if (moved) {
+            anySourceMoving = true;
+            obsManager.updateSceneItemTransform(sourceName, state.x, state.y, state.scaleX, state.scaleY);
+        }
     }
+    return anySourceMoving;
 }
 
 function draw() {
@@ -184,7 +234,10 @@ function draw() {
     const bbHalf = config.boundingBoxSize / 2;
 
     const activeMonitors = monitorInstances.filter(m => m.sourceName);
-    
+    let sourcesAreMoving = false;
+    const timeSinceLastInput = Date.now() - lastInputTime;
+    const isWithinActiveWindow = timeSinceLastInput < IDLE_TIMEOUT;
+
     if (activeMonitors.length > 0) {
         let layoutMinX = Math.min(...activeMonitors.map(m => m.x));
         let layoutMaxX = Math.max(...activeMonitors.map(m => m.x + m.width));
@@ -225,21 +278,38 @@ function draw() {
             viewY = (layoutMinY + layoutMaxY) / 2 - stageCenterY;
         }
 
-        if (zoomLevel >= 1.0) {
-            const limitX1 = layoutMinX - stageCenterX + stageCenterX / zoomLevel;
-            const limitX2 = layoutMaxX - stageCenterX - stageCenterX / zoomLevel;
-            const limitY1 = layoutMinY - stageCenterY + stageCenterY / zoomLevel;
-            const limitY2 = layoutMaxY - stageCenterY - stageCenterY / zoomLevel;
+        // Strictly enforce Outer Perimeter rules:
+        // Must always cover the OBS Stage.
+        const limitX1 = layoutMinX - stageCenterX + stageCenterX / zoomLevel;
+        const limitX2 = layoutMaxX - stageCenterX - stageCenterX / zoomLevel;
+        const limitY1 = layoutMinY - stageCenterY + stageCenterY / zoomLevel;
+        const limitY2 = layoutMaxY - stageCenterY - stageCenterY / zoomLevel;
 
-            if (followX) viewX = Math.max(limitX1, Math.min(limitX2, viewX));
-            if (followY) viewY = Math.max(limitY1, Math.min(limitY2, viewY));
+        // If the layout is larger than the stage at the current zoom, clamp viewX/Y
+        if (limitX1 <= limitX2) {
+            viewX = Math.max(limitX1, Math.min(limitX2, viewX));
+        } else {
+            // If smaller, center the layout (this violates the "must cover" rule, 
+            // but is the only logical fallback if zoom is too low)
+            viewX = (layoutMinX + layoutMaxX) / 2 - stageCenterX;
+        }
+
+        if (limitY1 <= limitY2) {
+            viewY = Math.max(limitY1, Math.min(limitY2, viewY));
+        } else {
+            viewY = (layoutMinY + layoutMaxY) / 2 - stageCenterY;
         }
 
         // Update and draw monitors
         activeMonitors.forEach(mon => {
-            mon.update(zoomLevel, viewX, viewY, stageCenterX, stageCenterY, config.movementType, config.movementSpeed);
+            const moved = mon.update(zoomLevel, viewX, viewY, stageCenterX, stageCenterY, config.movementType, config.movementSpeed);
+            if (moved) sourcesAreMoving = true;
             mon.draw(zoomLevel);
-            obsManager.updateSceneItemTransform(mon.sourceName, mon.currentState.x, mon.currentState.y, mon.currentState.scale, mon.currentState.scale);
+            
+            // Send OBS update only if moving OR recently active
+            if (moved || isWithinActiveWindow) {
+                obsManager.updateSceneItemTransform(mon.sourceName, mon.currentState.x, mon.currentState.y, mon.currentState.scale, mon.currentState.scale);
+            }
         });
 
         // Draw Layout Border (Perimeter)
@@ -255,7 +325,8 @@ function draw() {
 
         // Sync Browser Sources to this perimeter
         if (config.syncedBrowserSources.length > 0) {
-            syncBrowserSources({ x: borderX, y: borderY, w: borderW, h: borderH });
+            const syncedMoving = syncBrowserSources({ x: borderX, y: borderY, w: borderW, h: borderH }, layoutW, layoutH);
+            if (syncedMoving) sourcesAreMoving = true;
         }
 
         // Visualization Bounding Box

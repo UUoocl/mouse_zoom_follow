@@ -61,7 +61,7 @@ window.updateSyncedSources = function() {
         .map(cb => cb.value);
 };
 
-window.saveSettings = function() {
+window.saveSettings = async function() {
     config.boundingBoxSize = parseInt(document.getElementById('bounding-box-size').value);
     config.movementType = document.getElementById('movement-type').value;
     config.movementSpeed = parseFloat(document.getElementById('movement-speed').value);
@@ -69,6 +69,22 @@ window.saveSettings = function() {
     
     // updateSyncedSources is called on checkbox change, but let's be sure
     window.updateSyncedSources();
+
+    // Perform one-time resolution update for all synced sources based on current layout
+    const { layoutW, layoutH } = window.getLayoutDimensions();
+    if (layoutW > 0 && layoutH > 0) {
+        const targetHeight = Math.round(640 * (layoutH / layoutW));
+        for (const sourceName of config.syncedBrowserSources) {
+            await obsManager.setInputSettings(sourceName, { 
+                width: 640, 
+                height: targetHeight 
+            });
+            // Clear cached dimensions in sketch.js so they are refetched with new resolution
+            if (typeof browserSourceDimensions !== 'undefined') {
+                delete browserSourceDimensions[sourceName];
+            }
+        }
+    }
     
     localStorage.setItem('zoomFollowSettings', JSON.stringify({
         mappings,

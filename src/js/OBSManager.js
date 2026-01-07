@@ -15,7 +15,9 @@ class OBSManager {
             const response = await fetch('/api/obswss');
             const creds = await response.json();
             
-            await this.obs.connect(`ws://${creds.IP}:${creds.PORT}`, creds.PW);
+            await this.obs.connect(`ws://${creds.IP}:${creds.PORT}`, creds.PW, {
+                eventSubscriptions: 0
+            });
             this.isConnected = true;
             if (this.onConnectionChange) this.onConnectionChange(true);
             
@@ -60,6 +62,16 @@ class OBSManager {
                 height: settings.baseHeight
             };
         } catch (e) { console.error(e); return { width: 1920, height: 1080 }; }
+    }
+
+    async setInputSettings(sourceName, settings) {
+        if (!this.isConnected) return;
+        try {
+            await this.obs.call('SetInputSettings', {
+                inputName: sourceName,
+                inputSettings: settings
+            });
+        } catch (e) { console.error('Failed to set input settings:', e); }
     }
 
     async getBrowserSources() {

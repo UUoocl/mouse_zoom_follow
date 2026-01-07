@@ -1,0 +1,19 @@
+{
+  "name": "mouse_zoom_follow",
+  "version": "1.0.0",
+  "description": "OBS Browser Source for Zoom and Follow effect using mouse position.",
+  "type": "module",
+  "main": "js/sketch.js",
+  "scripts": {
+    "dev": "rm -rf ../testVault/mouse_zoom_follow && mkdir -p ../testVault/mouse_zoom_follow && cp -R src/ ../testVault/mouse_zoom_follow/",
+    "build": "rm -rf ../UUinsome/mouse_zoom_follow && mkdir -p ../UUinsome/mouse_zoom_follow && cp -R src/ ../UUinsome/mouse_zoom_follow/"
+  },
+  "keywords": [
+    "obs",
+    "p5js",
+    "websocket",
+    "browser-source"
+  ],
+  "author": "",
+  "license": "ISC"
+}
