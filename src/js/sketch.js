@@ -52,18 +52,6 @@ async function refreshData() {
     if (!obsManager.isConnected) return;
 
     const monitors = await obsManager.getMonitorList();
-    
-    // Calculate Desktop Bounds
-    if (monitors.length > 0) {
-        const minX = Math.min(...monitors.map(m => m.monitorPositionX));
-        const maxX = Math.max(...monitors.map(m => m.monitorPositionX + m.monitorWidth));
-        const minY = Math.min(...monitors.map(m => m.monitorPositionY));
-        const maxY = Math.max(...monitors.map(m => m.monitorPositionY + m.monitorHeight));
-        
-        currentDesktopBounds = { minX, maxX, minY, maxY };
-        desktopBoundsChannel.postMessage(currentDesktopBounds);
-    }
-
     availableSources = await obsManager.getInputList();
     const videoSettings = await obsManager.getVideoSettings();
     stageSize = videoSettings;
@@ -74,8 +62,24 @@ async function refreshData() {
         return new Monitor(mon, mapping);
     });
 
+    window.recalculateDesktopBounds();
+
     renderMappingUI();
 }
+
+window.recalculateDesktopBounds = function() {
+    const activeMonitors = monitorInstances.filter(m => m.sourceName);
+    
+    if (activeMonitors.length > 0) {
+        const minX = Math.min(...activeMonitors.map(m => m.x));
+        const maxX = Math.max(...activeMonitors.map(m => m.x + m.width));
+        const minY = Math.min(...activeMonitors.map(m => m.y));
+        const maxY = Math.max(...activeMonitors.map(m => m.y + m.height));
+        
+        currentDesktopBounds = { minX, maxX, minY, maxY };
+        desktopBoundsChannel.postMessage(currentDesktopBounds);
+    }
+};
 
 function renderMappingUI() {
     const container = document.getElementById('monitor-mappings');
@@ -331,7 +335,7 @@ function draw() {
 
         // Visualization Bounding Box
         stroke(255, 255, 0, 100);
-        strokeWeight(1);
+        strokeWeight(10);
         noFill();
         const stageBBW = config.boundingBoxSize * zoomLevel;
         rect(stageCenterX - (viewX - (mousePos.x - stageCenterX)) * zoomLevel - stageBBW/2, 

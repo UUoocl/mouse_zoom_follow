@@ -47,8 +47,7 @@ async function renderBrowserSyncUI() {
     container.innerHTML = browserSources.map(name => `
         <div style="display: flex; align-items: center; gap: 8px; margin-bottom: 5px;">
             <input type="checkbox" id="sync-${name}" value="${name}" 
-                ${config.syncedBrowserSources.includes(name) ? 'checked' : ''}
-                onchange="updateSyncedSources()">
+                ${config.syncedBrowserSources.includes(name) ? 'checked' : ''}>
             <label for="sync-${name}" style="font-size: 0.85em; cursor: pointer;">${name}</label>
         </div>
     `).join('');
@@ -67,7 +66,7 @@ window.saveSettings = async function() {
     config.movementSpeed = parseFloat(document.getElementById('movement-speed').value);
     config.zoomIncrement = parseFloat(document.getElementById('zoom-increment').value);
     
-    // updateSyncedSources is called on checkbox change, but let's be sure
+    // Explicitly update the synced sources list from checkboxes before saving
     window.updateSyncedSources();
 
     // Perform one-time resolution update for all synced sources based on current layout
@@ -90,6 +89,10 @@ window.saveSettings = async function() {
         mappings,
         config
     }));
+   
+    if (window.recalculateDesktopBounds) {
+        window.recalculateDesktopBounds();
+    }
     
     window.toggleSettings();
 };
